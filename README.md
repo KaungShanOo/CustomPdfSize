@@ -4,6 +4,8 @@
 
 Many websites (job portals, university and government forms, visa applications) reject PDFs above a strict size limit, often 1–2 MB or less. I built this app to get my PDFs under those limits without installing desktop software: upload a PDF, enter the site's limit, and download a version that fits.
 
+**Live demo: [custompdfsize.onrender.com](https://custompdfsize.onrender.com/)** (free hosting: the first visit after a quiet period can take about a minute while the server wakes up, and large PDFs take longer to process than on a laptop).
+
 <p align="center">
   <img src="docs/upload.png" alt="Upload page: choose a PDF, pick or type the maximum size, optional exact-size padding" width="49%">
   <img src="docs/result.png" alt="Result page: size before and after, page 1 preview of both, and a download button" width="49%">
@@ -66,10 +68,10 @@ python -c "from ComPdf import process_pdf; print(process_pdf('input.pdf', 2, 'ou
 The app runs on [Render](https://render.com)'s free plan using the included `render.yaml` Blueprint:
 
 1. In the Render dashboard, choose **New → Blueprint** and select this repository.
-2. Render reads `render.yaml` and creates the web service. It installs the requirements and starts the app with gunicorn (one worker, 120 s timeout) on Python 3.12, with `MAX_UPLOAD_MB=50`.
+2. Render reads `render.yaml` and creates the web service. It installs the requirements and starts the app with gunicorn (one worker with 4 threads, 120 s timeout) on Python 3.12, with `MAX_UPLOAD_MB=50`.
 3. Every push to `master` redeploys automatically.
 
-On the free plan the service sleeps when idle, so the first request after a while takes about a minute. Peak memory measured for compressing a 40 MB PDF was about 200 MB, within the free plan's 512 MB.
+On the free plan the service sleeps when idle, so the first request after a while takes about a minute. The free plan's CPU is slow, so a large PDF can take 30 seconds or more. While one PDF is being compressed, the other threads keep answering health checks, downloads and previews; only one compression runs at a time, so memory stays bounded (about 250 MB peak with two large uploads queued, within the free plan's 512 MB).
 
 Settings (environment variables):
 
