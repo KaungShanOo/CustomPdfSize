@@ -15,7 +15,7 @@ Many websites (job portals, university and government forms, visa applications) 
 2. **Image pass, only if needed.** Most large PDFs are large because of images (scans, photos, slides). Embedded images are decoded with Pillow, downscaled, and re-encoded as JPEG across 8 levels, from mild (2400 px, quality 85) to strong (450 px, quality 25). A binary search finds the **mildest** level that fits, so images keep as much quality as the limit allows. An image is only replaced when the new version is actually smaller.
 3. **Optional exact size.** Some forms need a file of a specific size. With *Pad to exactly this size* checked, the result is padded with a PDF *comment* after the `%%EOF` marker. PDF readers ignore comments, so the document still opens normally.
 
-4. **Preview before downloading.** Page 1 of the original and the compressed file are rendered side by side with [pypdfium2](https://pypi.org/project/pypdfium2/), so you can check the text is still readable before uploading it anywhere. Click a page to see it full size.
+4. **Preview before downloading.** Page 1 of the original and the compressed file are rendered side by side with [pypdfium2](https://pypi.org/project/pypdfium2/), so you can check the text is still readable before uploading it anywhere. Click a page to see it full size. (Pages carrying an unusually large amount of image data skip the preview, because rendering decodes every image at full resolution and could exhaust a small server's memory.)
 
 If a PDF can't fit (for example, a long text-only document whose size comes from fonts and text), the app says how small it could get and asks for a larger limit, rather than producing a broken file.
 
@@ -61,6 +61,23 @@ The processing step can also be used without the web UI. It returns the original
 python -c "from ComPdf import process_pdf; print(process_pdf('input.pdf', 2, 'output.pdf'))"
 ```
 
+## Deploying
+
+The app runs on [Render](https://render.com)'s free plan using the included `render.yaml` Blueprint:
+
+1. In the Render dashboard, choose **New → Blueprint** and select this repository.
+2. Render reads `render.yaml` and creates the web service. It installs the requirements and starts the app with gunicorn (one worker, 120 s timeout) on Python 3.12, with `MAX_UPLOAD_MB=50`.
+3. Every push to `master` redeploys automatically.
+
+On the free plan the service sleeps when idle, so the first request after a while takes about a minute. Peak memory measured for compressing a 40 MB PDF was about 200 MB, within the free plan's 512 MB.
+
+Settings (environment variables):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | 3000 (local) | Port to listen on; Render sets it automatically |
+| `MAX_UPLOAD_MB` | 100 | Upload size cap. The whole PDF is held in memory while it's compressed, so keep it lower on small servers |
+
 ## Tests
 
 ```bash
@@ -78,7 +95,8 @@ ComPdf.py           process_pdf(): lossless + image compression, optional exact-
 preview.py          Renders page 1 of a PDF to PNG for the before/after preview
 templates/          Upload and result pages
 tests/              pytest suite
-Procfile            Start command for Procfile-based hosts (e.g. Railway)
+render.yaml         Render Blueprint: build/start commands and settings
+Procfile            Same gunicorn start command, for Procfile-based hosts
 ```
 
 ## Limitations
