@@ -112,8 +112,30 @@
             color: #2e7d32;
             font-size: 14px;
             display: none;
-            text-align: center;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            text-align: left;
             overflow-wrap: anywhere; /* long file names wrap instead of overflowing */
+        }
+
+        .remove-file {
+            flex-shrink: 0;
+            width: 28px;
+            height: 28px;
+            border: none;
+            border-radius: 50%;
+            background: rgba(46, 125, 50, 0.12);
+            color: #2e7d32;
+            font-size: 14px;
+            line-height: 28px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+
+        .remove-file:hover {
+            background: rgba(198, 40, 40, 0.15);
+            color: #c62828;
         }
 
         .form-group {
@@ -141,6 +163,35 @@
             outline: none;
             border-color: #667eea;
             box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+        }
+
+        .presets {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 10px;
+        }
+
+        .preset {
+            border: 1px solid #d0d5f5;
+            background: #f5f6ff;
+            color: #667eea;
+            border-radius: 999px;
+            padding: 6px 12px;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .preset:hover {
+            border-color: #667eea;
+        }
+
+        .preset.active {
+            background: #667eea;
+            border-color: #667eea;
+            color: white;
         }
 
         .submit-btn {
@@ -272,11 +323,22 @@
                 <input type="file" name="file" id="file" accept=".pdf" required>
             </div>
 
-            <div class="file-name" id="fileName"></div>
+            <div class="file-name" id="fileName">
+                <span id="fileNameText"></span>
+                <button type="button" class="remove-file" id="removeFile" title="Remove file" aria-label="Remove selected file">✕</button>
+            </div>
 
             <div class="form-group">
                 <label for="size_mb">Maximum File Size (MB)</label>
                 <input type="number" name="size_mb" id="size_mb" value="2" min="0.05" max="100" step="0.01" required placeholder="e.g. 2 or 0.5">
+                <div class="presets" id="presets">
+                    <button type="button" class="preset" data-size="0.5">500 KB</button>
+                    <button type="button" class="preset" data-size="1">1 MB</button>
+                    <button type="button" class="preset" data-size="2">2 MB</button>
+                    <button type="button" class="preset" data-size="5">5 MB</button>
+                    <button type="button" class="preset" data-size="10">10 MB</button>
+                    <button type="button" class="preset" data-size="20">20 MB</button>
+                </div>
             </div>
 
             <label class="checkbox-row" for="exact">
@@ -301,15 +363,28 @@
         const submitBtn = document.getElementById('submitBtn');
         const form = document.getElementById('uploadForm');
 
+        const fileNameText = document.getElementById('fileNameText');
+        const removeFile = document.getElementById('removeFile');
+
+        function showFile(file) {
+            fileNameText.textContent = `📎 ${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB)`;
+            fileName.style.display = 'flex';
+        }
+
+        // Remove the selected file so another one can be chosen
+        removeFile.addEventListener('click', () => {
+            fileInput.value = '';
+            fileNameText.textContent = '';
+            fileName.style.display = 'none';
+        });
+
         // Click to upload
         uploadArea.addEventListener('click', () => fileInput.click());
 
         // File selection
         fileInput.addEventListener('change', (e) => {
             if (e.target.files.length > 0) {
-                const file = e.target.files[0];
-                fileName.textContent = `📎 ${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB)`;
-                fileName.style.display = 'block';
+                showFile(e.target.files[0]);
             }
         });
 
@@ -330,11 +405,24 @@
             const files = e.dataTransfer.files;
             if (files.length > 0 && files[0].type === 'application/pdf') {
                 fileInput.files = files;
-                const file = files[0];
-                fileName.textContent = `📎 ${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB)`;
-                fileName.style.display = 'block';
+                showFile(files[0]);
             }
         });
+
+        // Size presets: clicking one fills in the size; typing highlights a matching preset
+        const sizeInput = document.getElementById('size_mb');
+        const presetButtons = document.querySelectorAll('.preset');
+        function highlightPreset() {
+            presetButtons.forEach((b) => b.classList.toggle('active', parseFloat(b.dataset.size) === parseFloat(sizeInput.value)));
+        }
+        presetButtons.forEach((button) => {
+            button.addEventListener('click', () => {
+                sizeInput.value = button.dataset.size;
+                highlightPreset();
+            });
+        });
+        sizeInput.addEventListener('input', highlightPreset);
+        highlightPreset();
 
         // Form submission
         form.addEventListener('submit', () => {
@@ -345,7 +433,7 @@
 
     <footer class="footer">
         <div class="footer-content">
-            <p>💻 Developed by <strong>Kylian</strong> | © 2025</p>
+            <p>💻 Developed by <strong>Kylian</strong> | © 2026</p>
             <div class="footer-links">
                 <span>Powered by Flask &amp; pikepdf</span>
             </div>
