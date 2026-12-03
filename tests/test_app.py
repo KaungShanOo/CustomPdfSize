@@ -153,3 +153,24 @@ def test_processing_still_succeeds_if_preview_fails(client, text_pdf_bytes, monk
 ])
 def test_preview_route_only_serves_existing_previews(client, path):
     assert client.get(path).status_code == 404
+
+
+def test_result_page_explains_missing_preview(client, photo_pdf_bytes, monkeypatch):
+    import preview
+    monkeypatch.setattr(preview, 'MAX_PAGE_IMAGE_PIXELS', 1_000_000)
+
+    response = upload(client, photo_pdf_bytes, size_mb='1')
+    assert response.status_code == 200
+    assert preview_links(response) == []
+    assert b'Preview not available' in response.data
+
+
+def test_upload_page_shows_upload_limit(client):
+    assert f'Max {app_module.MAX_UPLOAD_MB} MB'.encode() in client.get('/').data
+
+
+def test_too_large_upload_gets_friendly_error(client, photo_pdf_bytes, monkeypatch):
+    monkeypatch.setitem(app_module.app.config, 'MAX_CONTENT_LENGTH', 1 * MB)
+    response = upload(client, photo_pdf_bytes)
+    assert response.status_code == 413
+    assert b'upload limit' in response.data
