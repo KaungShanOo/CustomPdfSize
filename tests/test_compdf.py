@@ -93,3 +93,39 @@ def test_password_protected_pdf_raises_read_error(write_pdf, text_pdf_bytes, tmp
 
     with pytest.raises(PdfReadError, match='password'):
         process_pdf(write_pdf(buf.getvalue()), 1, str(tmp_path / 'out.pdf'))
+
+
+def add_photoshop_private_data(pdf_bytes, size=3 * MB):
+    """Attach a large editor-private blob under /PieceInfo, like Photoshop does."""
+    pdf = pikepdf.open(io.BytesIO(pdf_bytes))
+    blob = pdf.make_stream(b'8BIMLayr' + os.urandom(size))
+    page = pdf.pages[0].obj
+    page.PieceInfo = pikepdf.Dictionary(
+        AdobePhotoshop=pikepdf.Dictionary(Private=pikepdf.Dictionary(StandardImageFileData=blob))
+    )
+    buf = io.BytesIO()
+    pdf.save(buf)
+    return buf.getvalue()
+
+
+def test_editor_private_data_is_stripped_losslessly(write_pdf, text_pdf_bytes, tmp_path):
+    bloated = add_photoshop_private_data(text_pdf_bytes)
+    assert len(bloated) > 3 * MB
+    out = tmp_path / 'out.pdf'
+
+    result = process_pdf(write_pdf(bloated), 0.1, str(out))
+
+    assert result['final_size'] < 10 * 1024
+    assert result['jpeg_quality'] is None  # no image quality lost
+    output_pdf = pikepdf.open(out)
+    assert '/PieceInfo' not in output_pdf.pages[0].obj
+
+
+def test_images_still_shrunk_after_private_data_is_stripped(write_pdf, photo_pdf_bytes, tmp_path):
+    bloated = add_photoshop_private_data(photo_pdf_bytes)
+    out = tmp_path / 'out.pdf'
+
+    result = process_pdf(write_pdf(bloated), 0.5, str(out))
+
+    assert os.path.getsize(out) <= 0.5 * MB
+    assert result['images_recompressed'] is True

@@ -11,7 +11,7 @@ Many websites (job portals, university and government forms, visa applications) 
 
 ## How it works
 
-1. **Lossless pass.** The PDF is rewritten with [pikepdf](https://pikepdf.readthedocs.io/) (built on qpdf): streams are recompressed, objects are packed into object streams, and unused resources are dropped. If this already fits the limit, no quality is lost.
+1. **Lossless pass.** The PDF is rewritten with [pikepdf](https://pikepdf.readthedocs.io/) (built on qpdf): streams are recompressed, objects are packed into object streams, and unused resources are dropped. Data that viewers never display is stripped too: page thumbnails and editor-private data (`/PieceInfo`). Photoshop, for example, stores the full layered document there, which can make up most of the file. If this already fits the limit, no visible quality is lost.
 2. **Image pass, only if needed.** Most large PDFs are large because of images (scans, photos, slides). Embedded images are decoded with Pillow, downscaled, and re-encoded as JPEG across 8 levels, from mild (2400 px, quality 85) to strong (450 px, quality 25). A binary search finds the **mildest** level that fits, so images keep as much quality as the limit allows. An image is only replaced when the new version is actually smaller.
 3. **Optional exact size.** Some forms need a file of a specific size. With *Pad to exactly this size* checked, the result is padded with a PDF *comment* after the `%%EOF` marker. PDF readers ignore comments, so the document still opens normally.
 
@@ -24,6 +24,8 @@ If a PDF can't fit (for example, a long text-only document whose size comes from
 | 3-page scan-like PDF, 19.1 MB (synthetic test file) | 5 MB | 3.2 MB | JPEG 85, 2400 px |
 | same | 1 MB | 0.46 MB | JPEG 65, 1600 px |
 | same | 0.2 MB | 0.19 MB | JPEG 55, 1300 px |
+| 1-page PDF saved from Photoshop, 40.2 MB (33.8 MB of it hidden layer data) | 20 MB | 3.56 MB | lossless only (private data stripped) |
+| same | 1 MB | 0.70 MB | JPEG 85, 2400 px |
 | 9,496-page text-only PDF, 14.6 MB | 11 MB | 10.9 MB | lossless only (no images) |
 
 ## Design decisions
@@ -78,6 +80,7 @@ Procfile            Start command for Procfile-based hosts (e.g. Railway)
 ## Limitations
 
 - Text-heavy PDFs (no images) can only be reduced losslessly, typically by 10–30%.
+- Stripping `/PieceInfo` means a PDF saved from Photoshop or Illustrator no longer reopens with editable layers in that app. It looks the same in every PDF viewer.
 - Images are converted to JPEG, so transparency effects that rely on colour-key masks are dropped, and very aggressive levels make small text in scans hard to read.
 - Large PDFs take several seconds, since each image level re-encodes every image.
 - Processed files are stored on the server's temporary disk and are lost if the server restarts.

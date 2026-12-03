@@ -2,7 +2,9 @@
 
 Strategy:
 1. Lossless pass: rewrite the PDF with pikepdf (recompressed streams, object
-   streams, unreferenced objects dropped). If that fits, no quality is lost.
+   streams, unreferenced objects dropped) and strip data that viewers never
+   display (editor-private /PieceInfo, e.g. Photoshop layers, and page
+   thumbnails). If that fits, no visible quality is lost.
 2. Lossy passes: re-encode embedded images as JPEG, downscaling and lowering
    quality step by step (``LEVELS``). The mildest level that fits is used.
 3. Optional exact-size mode: pad the result with a PDF comment after %%EOF so
@@ -52,6 +54,24 @@ def _open(src_bytes):
         raise PdfReadError('This PDF is password-protected. Remove the password and try again.')
     except pikepdf.PdfError as e:
         raise PdfReadError(f'Could not read this PDF: {e}')
+
+
+# Keys that hold data PDF viewers never display:
+# /PieceInfo: private data of the editing app (Photoshop layers, Illustrator
+#   source), only used to re-edit the file in that app; can be tens of MB.
+# /Thumb: embedded page thumbnails; viewers generate their own.
+PRIVATE_KEYS = ('/PieceInfo', '/Thumb')
+
+
+def _strip_private_data(pdf):
+    for obj in pdf.objects:
+        if isinstance(obj, (pikepdf.Dictionary, pikepdf.Stream)):
+            for key in PRIVATE_KEYS:
+                if key in obj:
+                    del obj[key]
+    for key in PRIVATE_KEYS:
+        if key in pdf.Root:
+            del pdf.Root[key]
 
 
 def _save(pdf):
@@ -150,13 +170,19 @@ def process_pdf(input_pdf, size_mb, output_pdf, exact=False):
 
     # Step 1: lossless. Keep whichever of original / rewritten is smaller.
     pdf = _open(original)
-    has_images = any(_is_shrinkable_image(obj) for obj in pdf.objects)
+    _strip_private_data(pdf)
     lossless = _save(pdf)
     best = min(original, lossless, key=len)
+    # Look for images in the cleaned file, so data that was only referenced
+    # by stripped keys (e.g. Photoshop's own composite image) is ignored.
+    # (Keep the Pdf in a variable: its objects become null once it's freed.)
+    cleaned = _open(lossless)
+    has_images = any(_is_shrinkable_image(obj) for obj in cleaned.objects)
     level_used = None
 
     # Step 2: lossy image compression, only if needed. Levels are ordered from
     # mildest to strongest, so binary-search for the mildest one that fits.
+    # Lossy passes start from the cleaned lossless output.
     if len(best) > target_bytes and not has_images:
         raise PdfSizeError(
             f'This PDF could only be reduced to {_fmt(len(best))}, which is still larger than the '
@@ -169,7 +195,7 @@ def process_pdf(input_pdf, size_mb, output_pdf, exact=False):
         lo, hi = 0, len(LEVELS) - 1
         while lo <= hi:
             mid = (lo + hi) // 2
-            candidate = _compress_images(original, *LEVELS[mid])
+            candidate = _compress_images(lossless, *LEVELS[mid])
             if len(candidate) < len(smallest):
                 smallest = candidate
             if len(candidate) <= target_bytes:
