@@ -4,8 +4,10 @@
 
 A small web app that turns any PDF into a file of an **exact** size: upload a PDF, choose a target in MB, and download a valid PDF that is that many bytes, to the byte.
 
-<!-- Add a screenshot of the upload and result pages here, e.g.:
-![Screenshot](docs/screenshot.png) -->
+<p align="center">
+  <img src="docs/upload.png" alt="Upload page: choose a PDF and a target size in MB" width="49%">
+  <img src="docs/result.png" alt="Result page: processing complete with a download button" width="49%">
+</p>
 
 ## How it works
 
