@@ -31,7 +31,7 @@ python -c "from ComPdf import process_pdf; print(process_pdf('in.pdf', 2, 'out.p
 ## Architecture
 
 - `ComPdf.py` — `process_pdf(input_pdf, size_mb, output_pdf, exact=False)` returns a dict (`original_size`, `compressed_size`, `final_size`, `target_size`, `exact`, `images_recompressed`, `jpeg_quality`). Everything is done in memory; no intermediate files.
-  1. Lossless: `_strip_private_data` deletes `/PieceInfo` (editor-private data, e.g. Photoshop layers, often most of the file) and `/Thumb` everywhere, then pikepdf save with `recompress_flate`, object streams, unreferenced resources removed. Keeps the smaller of original vs rewritten. Image detection and the lossy passes then work on this cleaned output, so objects only reachable from stripped keys are ignored.
+  1. Lossless: `_strip_private_data` deletes `/PieceInfo` (editor-private data, e.g. Photoshop layers, often most of the file) and `/Thumb` everywhere, then pikepdf save (compress_streams, object streams, no recompress_flate), unreferenced resources removed. Keeps the smaller of original vs rewritten. Image detection and the lossy passes then work on this cleaned output, so objects only reachable from stripped keys are ignored.
   - pikepdf gotcha: keep a `Pdf` in a variable while using its objects (`_open(x).objects` can yield destroyed/null objects once the temporary `Pdf` is freed).
   2. If still too big and the PDF has shrinkable images (`_is_shrinkable_image`: not stencil masks, not 1-bit, raw ≥ 8 KB), binary-search `LEVELS` (max side px, JPEG quality; mildest first) for the mildest level that fits. Each attempt re-opens the cleaned lossless output and re-encodes images via `PdfImage.as_pil_image()` → JPEG (`DCTDecode`); an image is only replaced if the JPEG is smaller. Colour-key `/Mask` arrays are dropped; `/SMask` is kept.
   3. `exact=True` pads with a PDF comment (`\n% 000…`) after `%%EOF`.
@@ -41,6 +41,8 @@ python -c "from ComPdf import process_pdf; print(process_pdf('in.pdf', 2, 'out.p
 
 ## Deployment notes
 
-- Deployed on Render's free plan (512 MB RAM) from `render.yaml`: gunicorn with 1 worker / 1 thread (a request can use ~200–300 MB) and `--timeout 120`, `PYTHON_VERSION` 3.12.8, `MAX_UPLOAD_MB=50`. Auto-deploys on push to `master`. Keep memory in mind when changing processing: measure peak RSS with a large PDF.
+- Live at https://custompdfsize.onrender.com/, deployed on Render's free plan (512 MB RAM, very slow CPU: ~20x slower than a laptop) from `render.yaml`: gunicorn 1 worker / 4 threads, `--timeout 120`, `PYTHON_VERSION` 3.12.8, `MAX_UPLOAD_MB=50`, health check on `/`. Auto-deploys on push to `master`.
+  - `app.PROCESSING_LOCK` allows one compression at a time (a request can use ~200–300 MB); the extra threads exist so health checks, downloads and previews are answered during a long compression. With a single thread, a 50 s compression made Render's health check fail and restart the service, wiping `/tmp` outputs.
+  - Measure peak RSS and CPU time with a large PDF when changing processing. `recompress_flate` is deliberately off in `_save`: it cost ~35 s per upload on Render and saved nothing on tested files.
 - Ghostscript was dropped earlier because installing `gs` on Railway was unreliable; pikepdf, Pillow and pypdfium2 install from pip wheels. Avoid reintroducing system binary dependencies.
 - `*.pdf` is gitignored; the `output_*.pdf` files in the repo root are local artifacts from old versions (some are truncated and won't open).

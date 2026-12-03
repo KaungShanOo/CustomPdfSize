@@ -1,8 +1,8 @@
 """Shrink a PDF to fit under a size limit, optionally padding it to an exact size.
 
 Strategy:
-1. Lossless pass: rewrite the PDF with pikepdf (recompressed streams, object
-   streams, unreferenced objects dropped) and strip data that viewers never
+1. Lossless pass: rewrite the PDF with pikepdf (uncompressed streams
+   compressed, object streams, unreferenced objects dropped) and strip data that viewers never
    display (editor-private /PieceInfo, e.g. Photoshop layers, and page
    thumbnails). If that fits, no visible quality is lost.
 2. Lossy passes: re-encode embedded images as JPEG, downscaling and lowering
@@ -83,7 +83,10 @@ def _save(pdf):
     pdf.save(
         out,
         compress_streams=True,
-        recompress_flate=True,
+        # recompress_flate re-encodes every already-compressed stream. On a
+        # 13 MB scan it took 1.8 s (~35 s on a small cloud CPU) and saved
+        # nothing, so it's off.
+        recompress_flate=False,
         object_stream_mode=pikepdf.ObjectStreamMode.generate,
     )
     return out.getvalue()

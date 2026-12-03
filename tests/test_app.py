@@ -174,3 +174,23 @@ def test_too_large_upload_gets_friendly_error(client, photo_pdf_bytes, monkeypat
     response = upload(client, photo_pdf_bytes)
     assert response.status_code == 413
     assert b'upload limit' in response.data
+
+
+def test_only_one_compression_runs_at_a_time(client, text_pdf_bytes, monkeypatch):
+    real_process_pdf = app_module.process_pdf
+    lock_states = []
+
+    def checking_process_pdf(*args, **kwargs):
+        lock_states.append(app_module.PROCESSING_LOCK.locked())
+        return real_process_pdf(*args, **kwargs)
+    monkeypatch.setattr(app_module, 'process_pdf', checking_process_pdf)
+
+    assert upload(client, text_pdf_bytes).status_code == 200
+    assert lock_states == [True]
+    assert not app_module.PROCESSING_LOCK.locked()  # released afterwards
+
+
+def test_reduction_never_shows_100_percent(client, photo_pdf_bytes):
+    response = upload(client, photo_pdf_bytes, size_mb='0.05')
+    assert response.status_code == 200
+    assert b'100% smaller' not in response.data
