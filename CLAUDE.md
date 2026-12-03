@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A small Flask web app that takes an uploaded PDF and outputs a copy that is **exactly** a target size in MB (`size_mb * 1024 * 1024` bytes). It compresses first, then pads or trims the file bytes to hit the target.
+A small Flask web app that shrinks an uploaded PDF to fit **under** a size limit (the use case is websites with strict upload limits). Optionally it pads the result to **exactly** the target size (`size_mb * 1024 * 1024` bytes).
 
 ## Commands
 
@@ -19,24 +19,26 @@ Tests (pytest, run in CI by `.github/workflows/tests.yml` on Python 3.12):
 ```bash
 pip install -r requirements-dev.txt
 pytest                                   # all tests
-pytest tests/test_app.py::test_upload_and_download_round_trip   # single test
+pytest tests/test_app.py::test_photo_pdf_round_trip_fits_limit   # single test
 ```
 
-`tests/conftest.py` puts the repo root on `sys.path` and builds PDFs in memory with PyPDF2. App tests monkeypatch `app.UPLOAD_FOLDER`/`OUTPUT_FOLDER` to `tmp_path`. There is no linter or build step. To exercise the core logic without the web UI:
+`tests/conftest.py` puts the repo root on `sys.path` and builds PDFs in memory with pikepdf + Pillow (text-only, scan-like images, incompressible content; session-scoped fixtures). App tests monkeypatch `app.UPLOAD_FOLDER`/`OUTPUT_FOLDER` to `tmp_path`. There is no linter or build step. To exercise the core logic without the web UI:
 
 ```bash
-python -c "from ComPdf import process_pdf; process_pdf('in.pdf', 20, 'out.pdf')"
+python -c "from ComPdf import process_pdf; print(process_pdf('in.pdf', 2, 'out.pdf', exact=False))"
 ```
 
 ## Architecture
 
-- `ComPdf.py` — `process_pdf(input_pdf, size_mb, output_pdf)` is the entire processing pipeline:
-  1. `compress_pdf`: PyPDF2 rewrite with `compress_content_streams()` and stripped metadata; on any exception it silently falls back to copying the input.
-  2. `pad_to_target`: if smaller than target, appends a PDF comment line (`\n% 000…`) after `%%EOF` so the file stays valid; if larger, truncates to just after the last `%%EOF` and pads with newlines. If `%%EOF` is beyond the target it raises `PdfSizeError` rather than corrupting the file.
-  - The intermediate file is a per-run `tempfile.mkstemp` file, deleted afterwards.
-- `app.py` — the real entry point (Railway, via `Procfile: web: python app.py`). Routes: `/` (upload form + POST processing), `/download/<filename>`, `/favicon.{ico,svg}` (from `static/`). Uploads go to `<tmp>/custompdf/uploads/<uuid>.pdf` (deleted after processing) and outputs to `<tmp>/custompdf/outputs/<uuid>.pdf`; `/download/<uuid>` only serves that outputs folder, and the user-facing name `processed_<original>` is passed as `?name=`. Old files are swept after 1 hour on each POST. `size_mb` must be an int in 1–100. 100 MB upload cap.
+- `ComPdf.py` — `process_pdf(input_pdf, size_mb, output_pdf, exact=False)` returns a dict (`original_size`, `compressed_size`, `final_size`, `target_size`, `exact`, `images_recompressed`, `jpeg_quality`). Everything is done in memory; no intermediate files.
+  1. Lossless: `_strip_private_data` deletes `/PieceInfo` (editor-private data, e.g. Photoshop layers, often most of the file) and `/Thumb` everywhere, then pikepdf save with `recompress_flate`, object streams, unreferenced resources removed. Keeps the smaller of original vs rewritten. Image detection and the lossy passes then work on this cleaned output, so objects only reachable from stripped keys are ignored.
+  - pikepdf gotcha: keep a `Pdf` in a variable while using its objects (`_open(x).objects` can yield destroyed/null objects once the temporary `Pdf` is freed).
+  2. If still too big and the PDF has shrinkable images (`_is_shrinkable_image`: not stencil masks, not 1-bit, raw ≥ 8 KB), binary-search `LEVELS` (max side px, JPEG quality; mildest first) for the mildest level that fits. Each attempt re-opens the cleaned lossless output and re-encodes images via `PdfImage.as_pil_image()` → JPEG (`DCTDecode`); an image is only replaced if the JPEG is smaller. Colour-key `/Mask` arrays are dropped; `/SMask` is kept.
+  3. `exact=True` pads with a PDF comment (`\n% 000…`) after `%%EOF`.
+  - Errors for the user subclass `PdfProcessingError`: `PdfReadError` (corrupt / password-protected) and `PdfSizeError` (invalid target or can't fit). Never truncate a PDF to hit a size.
+- `app.py` — the real entry point (Railway, via `Procfile: web: python app.py`). Routes: `/` (upload form + POST processing), `/download/<file_id>`, `/favicon.{ico,svg}` (from `static/`). Uploads go to `<tmp>/custompdf/uploads/<uuid>.pdf` (deleted after processing) and outputs to `<tmp>/custompdf/outputs/<uuid>.pdf`; `/download/<uuid>` only serves that outputs folder, and the user-facing name `processed_<original>` is passed as `?name=`. Old files are swept after 1 hour on each POST. `size_mb` is a float in 0.05–100; the `exact` checkbox enables padding. `PdfProcessingError` → 400, anything else → 500. 100 MB upload cap.
 
 ## Deployment notes
 
-- Target platform is Railway (`Procfile`, `runtime.txt` = python-3.12). Recent history shows Ghostscript was dropped in favor of pure-Python PyPDF2 because installing `gs` on Railway was unreliable — avoid reintroducing system binary dependencies.
-- `*.pdf` is gitignored; the `output_*.pdf` files in the repo root are local test artifacts.
+- Target platform is Railway (`Procfile`, `runtime.txt` = python-3.12). Ghostscript was dropped because installing `gs` on Railway was unreliable; pikepdf and Pillow install from pip wheels. Avoid reintroducing system binary dependencies.
+- `*.pdf` is gitignored; the `output_*.pdf` files in the repo root are local artifacts from old versions (some are truncated and won't open).

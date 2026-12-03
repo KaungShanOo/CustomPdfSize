@@ -2,32 +2,44 @@
 
 [![Tests](https://github.com/KaungShanOo/CustomPdfSize/actions/workflows/tests.yml/badge.svg)](https://github.com/KaungShanOo/CustomPdfSize/actions/workflows/tests.yml)
 
-A small web app that turns any PDF into a file of an **exact** size: upload a PDF, choose a target in MB, and download a valid PDF that is that many bytes, to the byte.
+Many websites (job portals, university and government forms, visa applications) reject PDFs above a strict size limit, often 1–2 MB or less. I built this app to get my PDFs under those limits without installing desktop software: upload a PDF, enter the site's limit, and download a version that fits.
 
 <p align="center">
-  <img src="docs/upload.png" alt="Upload page: choose a PDF and a target size in MB" width="49%">
-  <img src="docs/result.png" alt="Result page: processing complete with a download button" width="49%">
+  <img src="docs/upload.png" alt="Upload page: choose a PDF and the maximum size in MB" width="49%">
+  <img src="docs/result.png" alt="Result page: size before and after, with a download button" width="49%">
 </p>
 
 ## How it works
 
-1. **Compress.** The PDF is rewritten with [PyPDF2](https://pypi.org/project/PyPDF2/): page content streams are compressed and metadata is removed.
-2. **Adjust to the exact size.**
-   - **Smaller than the target:** the file is padded with a PDF *comment* placed after the `%%EOF` marker. PDF readers ignore comments, so the document still opens normally.
-   - **Larger than the target:** only bytes after the final `%%EOF` can be removed without damaging the document. If that's enough, the file is trimmed and then padded to the exact size.
-   - **Can't fit:** if the real content is larger than the target, the app returns a clear error instead of producing a corrupt file.
+1. **Lossless pass.** The PDF is rewritten with [pikepdf](https://pikepdf.readthedocs.io/) (built on qpdf): streams are recompressed, objects are packed into object streams, and unused resources are dropped. Data that viewers never display is stripped too: page thumbnails and editor-private data (`/PieceInfo`). Photoshop, for example, stores the full layered document there, which can make up most of the file. If this already fits the limit, no visible quality is lost.
+2. **Image pass, only if needed.** Most large PDFs are large because of images (scans, photos, slides). Embedded images are decoded with Pillow, downscaled, and re-encoded as JPEG across 8 levels, from mild (2400 px, quality 85) to strong (450 px, quality 25). A binary search finds the **mildest** level that fits, so images keep as much quality as the limit allows. An image is only replaced when the new version is actually smaller.
+3. **Optional exact size.** Some forms need a file of a specific size. With *Pad to exactly this size* checked, the result is padded with a PDF *comment* after the `%%EOF` marker. PDF readers ignore comments, so the document still opens normally.
+
+If a PDF can't fit (for example, a long text-only document whose size comes from fonts and text), the app says how small it could get and asks for a larger limit, rather than producing a broken file.
+
+### Example results
+
+| Input | Limit | Output | Image quality used |
+|---|---|---|---|
+| 3-page scan-like PDF, 19.1 MB (synthetic test file) | 5 MB | 3.2 MB | JPEG 85, 2400 px |
+| same | 1 MB | 0.46 MB | JPEG 65, 1600 px |
+| same | 0.2 MB | 0.19 MB | JPEG 55, 1300 px |
+| 1-page PDF saved from Photoshop, 40.2 MB (33.8 MB of it hidden layer data) | 20 MB | 3.56 MB | lossless only (private data stripped) |
+| same | 1 MB | 0.70 MB | JPEG 85, 2400 px |
+| 9,496-page text-only PDF, 14.6 MB | 11 MB | 10.9 MB | lossless only (no images) |
 
 ## Design decisions
 
-- **Never corrupt the output.** Trimming is only done where it's provably safe; otherwise the user is told to choose a larger size.
+- **Least damage first.** Lossless compression always runs first, and image quality is lowered only as far as the limit requires.
+- **Never corrupt the output.** If the target can't be reached, the user gets a clear error instead of a truncated file. Password-protected and unreadable PDFs are reported too.
 - **Safe with multiple users.** Every upload gets a random UUID, so two people uploading `report.pdf` at the same time never collide, and download URLs can't be guessed. The download route accepts only well-formed IDs and only serves the outputs folder.
-- **No leftover files.** Uploads are deleted right after processing, intermediate files are per-request temp files, and processed outputs expire after 1 hour.
-- **Validated input.** The target size must be a whole number from 1 to 100 MB, and uploads are capped at 100 MB.
-- **Pure Python.** An earlier version used Ghostscript, but installing a system binary on the hosting platform proved unreliable, so it was replaced with PyPDF2.
+- **No leftover files.** Uploads are deleted right after processing, and processed outputs expire after 1 hour.
+- **Validated input.** The limit can be 0.05–100 MB (decimals allowed, for limits like 500 KB), and uploads are capped at 100 MB.
+- **No system dependencies.** An earlier version used Ghostscript, but installing a system binary on the hosting platform proved unreliable. pikepdf and Pillow install from pip wheels, so the app deploys anywhere Python runs.
 
 ## Tech stack
 
-Python 3.12 · Flask · PyPDF2 · pytest · GitHub Actions
+Python 3.12 · Flask · pikepdf · Pillow · pytest · GitHub Actions
 
 ## Running locally
 
@@ -40,10 +52,10 @@ python app.py
 
 Open http://127.0.0.1:3000/. Set the `PORT` environment variable to use a different port.
 
-The processing step can also be used without the web UI:
+The processing step can also be used without the web UI. It returns the original and final sizes and the JPEG quality used. Pass `exact=True` to pad to the exact size:
 
 ```bash
-python -c "from ComPdf import process_pdf; process_pdf('input.pdf', 20, 'output.pdf')"
+python -c "from ComPdf import process_pdf; print(process_pdf('input.pdf', 2, 'output.pdf'))"
 ```
 
 ## Tests
@@ -53,13 +65,13 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-The suite covers exact-size output, rejection of invalid sizes and non-PDF files, the "too large to fit" error, cleanup of uploads and expired outputs, and the download route's protection against guessed or path-traversal filenames. It runs on every push via GitHub Actions.
+The suite builds PDFs in memory (text-only, scan-like images, and incompressible content) and covers fitting under the limit, choosing the mildest image level that fits, exact-size padding, unreadable and password-protected files, invalid sizes, the "can't fit" error, cleanup of uploads and expired outputs, and the download route's protection against guessed or path-traversal filenames. It runs on every push via GitHub Actions.
 
 ## Project structure
 
 ```
 app.py              Flask app: upload form, processing, downloads, cleanup
-ComPdf.py           process_pdf(): compression and exact-size adjustment
+ComPdf.py           process_pdf(): lossless + image compression, optional exact-size padding
 templates/          Upload and result pages
 tests/              pytest suite
 Procfile            Start command for Procfile-based hosts (e.g. Railway)
@@ -67,5 +79,8 @@ Procfile            Start command for Procfile-based hosts (e.g. Railway)
 
 ## Limitations
 
-- PyPDF2 does not downsample images, so image-heavy or scanned PDFs shrink very little. Stronger compression would need a tool such as Ghostscript or `pikepdf`.
+- Text-heavy PDFs (no images) can only be reduced losslessly, typically by 10–30%.
+- Stripping `/PieceInfo` means a PDF saved from Photoshop or Illustrator no longer reopens with editable layers in that app. It looks the same in every PDF viewer.
+- Images are converted to JPEG, so transparency effects that rely on colour-key masks are dropped, and very aggressive levels make small text in scans hard to read.
+- Large PDFs take several seconds, since each image level re-encodes every image.
 - Processed files are stored on the server's temporary disk and are lost if the server restarts.

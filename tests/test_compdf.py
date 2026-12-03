@@ -1,61 +1,131 @@
 import io
 import os
-import tempfile
 
+import pikepdf
 import pytest
-from PyPDF2 import PdfReader
 
-from ComPdf import PdfSizeError, process_pdf
+from ComPdf import PdfReadError, PdfSizeError, process_pdf
 from conftest import MB
 
 
-def test_pads_to_exact_target_size(pdf_file, tmp_path):
+def open_images(path):
+    pdf = pikepdf.open(path)
+    images = [pikepdf.PdfImage(page.Resources.XObject.Im0) for page in pdf.pages]
+    return pdf, images
+
+
+def test_small_pdf_is_left_under_limit_without_padding(write_pdf, text_pdf_bytes, tmp_path):
     out = tmp_path / 'out.pdf'
-    process_pdf(str(pdf_file), 1, str(out))
+    result = process_pdf(write_pdf(text_pdf_bytes), 1, str(out))
 
-    data = out.read_bytes()
-    assert len(data) == 1 * MB
-    PdfReader(io.BytesIO(data))  # still a readable PDF
+    assert os.path.getsize(out) == result['final_size'] <= 1 * MB
+    assert result['final_size'] < 10 * 1024  # not padded up
+    assert result['jpeg_quality'] is None
+    pikepdf.open(out)  # still a valid PDF
 
 
-@pytest.mark.parametrize('size_mb', [0.5, 2, 3.25])
-def test_hits_exact_byte_count_for_various_targets(pdf_file, tmp_path, size_mb):
+@pytest.mark.parametrize('size_mb', [0.5, 1, 3.25])
+def test_exact_mode_hits_exact_byte_count(write_pdf, text_pdf_bytes, tmp_path, size_mb):
     out = tmp_path / 'out.pdf'
-    process_pdf(str(pdf_file), size_mb, str(out))
-    assert os.path.getsize(out) == int(size_mb * MB)
+    result = process_pdf(write_pdf(text_pdf_bytes), size_mb, str(out), exact=True)
+
+    assert os.path.getsize(out) == result['final_size'] == int(size_mb * MB)
+    assert result['exact'] is True
+    pikepdf.open(out)
 
 
-@pytest.mark.parametrize('size_mb', [0, -1])
-def test_rejects_non_positive_target(pdf_file, tmp_path, size_mb):
+def test_photo_pdf_is_shrunk_under_limit(write_pdf, photo_pdf_bytes, tmp_path):
+    assert len(photo_pdf_bytes) > 5 * MB  # sanity check on the fixture
+    out = tmp_path / 'out.pdf'
+    result = process_pdf(write_pdf(photo_pdf_bytes), 1, str(out))
+
+    assert os.path.getsize(out) <= 1 * MB
+    assert result['images_recompressed'] is True
+    assert result['jpeg_quality'] is not None
+    assert result['original_size'] == len(photo_pdf_bytes)
+
+    pdf, images = open_images(out)
+    assert len(pdf.pages) == 2
+    for image in images:
+        assert image.filters == ['/DCTDecode']
+        image.as_pil_image()  # decodes cleanly
+
+
+def test_images_untouched_when_lossless_is_enough(write_pdf, photo_pdf_bytes, tmp_path):
+    out = tmp_path / 'out.pdf'
+    result = process_pdf(write_pdf(photo_pdf_bytes), 50, str(out))
+
+    assert result['jpeg_quality'] is None
+    _, images = open_images(out)
+    assert all(image.filters == ['/FlateDecode'] for image in images)
+
+
+def test_uses_mildest_level_that_fits(write_pdf, photo_pdf_bytes, tmp_path):
+    loose = process_pdf(write_pdf(photo_pdf_bytes), 4, str(tmp_path / 'loose.pdf'))
+    tight = process_pdf(write_pdf(photo_pdf_bytes), 0.3, str(tmp_path / 'tight.pdf'))
+
+    assert loose['jpeg_quality'] > tight['jpeg_quality']
+    assert loose['final_size'] > tight['final_size']
+
+
+@pytest.mark.parametrize('size_mb', [0, -1, float('nan'), float('inf')])
+def test_rejects_invalid_target(write_pdf, text_pdf_bytes, tmp_path, size_mb):
     with pytest.raises(PdfSizeError):
-        process_pdf(str(pdf_file), size_mb, str(tmp_path / 'out.pdf'))
+        process_pdf(write_pdf(text_pdf_bytes), size_mb, str(tmp_path / 'out.pdf'))
 
 
-def test_refuses_to_corrupt_pdf_that_is_too_large(tmp_path, oversized_pdf_bytes):
-    src = tmp_path / 'big.pdf'
-    src.write_bytes(oversized_pdf_bytes)
+def test_raises_when_pdf_cannot_fit(write_pdf, incompressible_pdf_bytes, tmp_path):
     out = tmp_path / 'out.pdf'
-
-    with pytest.raises(PdfSizeError, match='larger than'):
-        process_pdf(str(src), 1, str(out))
+    with pytest.raises(PdfSizeError, match='Choose a larger target size'):
+        process_pdf(write_pdf(incompressible_pdf_bytes), 0.1, str(out))
     assert not out.exists()
 
 
-def test_unreadable_pdf_is_copied_and_padded_when_it_fits(tmp_path):
-    src = tmp_path / 'broken.pdf'
-    src.write_bytes(b'%PDF-1.4\nnot really a pdf\n%%EOF')
+def test_unreadable_pdf_raises_read_error(write_pdf, tmp_path):
+    with pytest.raises(PdfReadError):
+        process_pdf(write_pdf(b'this is not a pdf'), 1, str(tmp_path / 'out.pdf'))
+
+
+def test_password_protected_pdf_raises_read_error(write_pdf, text_pdf_bytes, tmp_path):
+    pdf = pikepdf.open(io.BytesIO(text_pdf_bytes))
+    buf = io.BytesIO()
+    pdf.save(buf, encryption=pikepdf.Encryption(owner='owner', user='secret'))
+
+    with pytest.raises(PdfReadError, match='password'):
+        process_pdf(write_pdf(buf.getvalue()), 1, str(tmp_path / 'out.pdf'))
+
+
+def add_photoshop_private_data(pdf_bytes, size=3 * MB):
+    """Attach a large editor-private blob under /PieceInfo, like Photoshop does."""
+    pdf = pikepdf.open(io.BytesIO(pdf_bytes))
+    blob = pdf.make_stream(b'8BIMLayr' + os.urandom(size))
+    page = pdf.pages[0].obj
+    page.PieceInfo = pikepdf.Dictionary(
+        AdobePhotoshop=pikepdf.Dictionary(Private=pikepdf.Dictionary(StandardImageFileData=blob))
+    )
+    buf = io.BytesIO()
+    pdf.save(buf)
+    return buf.getvalue()
+
+
+def test_editor_private_data_is_stripped_losslessly(write_pdf, text_pdf_bytes, tmp_path):
+    bloated = add_photoshop_private_data(text_pdf_bytes)
+    assert len(bloated) > 3 * MB
     out = tmp_path / 'out.pdf'
 
-    process_pdf(str(src), 1, str(out))
-    data = out.read_bytes()
-    assert len(data) == 1 * MB
-    assert data.startswith(b'%PDF-1.4\nnot really a pdf\n%%EOF')
+    result = process_pdf(write_pdf(bloated), 0.1, str(out))
+
+    assert result['final_size'] < 10 * 1024
+    assert result['jpeg_quality'] is None  # no image quality lost
+    output_pdf = pikepdf.open(out)
+    assert '/PieceInfo' not in output_pdf.pages[0].obj
 
 
-def test_cleans_up_intermediate_file(pdf_file, tmp_path, monkeypatch):
-    work_dir = tmp_path / 'work'
-    work_dir.mkdir()
-    monkeypatch.setattr(tempfile, 'tempdir', str(work_dir))
+def test_images_still_shrunk_after_private_data_is_stripped(write_pdf, photo_pdf_bytes, tmp_path):
+    bloated = add_photoshop_private_data(photo_pdf_bytes)
+    out = tmp_path / 'out.pdf'
 
-    process_pdf(str(pdf_file), 1, str(tmp_path / 'out.pdf'))
-    assert list(work_dir.iterdir()) == []
+    result = process_pdf(write_pdf(bloated), 0.5, str(out))
+
+    assert os.path.getsize(out) <= 0.5 * MB
+    assert result['images_recompressed'] is True

@@ -144,6 +144,7 @@
             color: #555;
             font-size: 14px;
             margin: 8px 0;
+            overflow-wrap: anywhere; /* long file names wrap instead of overflowing */
         }
 
         .file-info strong {
@@ -220,11 +221,13 @@
     <div class="container">
         <div class="success-icon">✅</div>
         <h1>Processing Complete!</h1>
-        <p class="description">Your PDF has been successfully compressed and optimized. Click the button below to download your file.</p>
+        <p class="description">{% if exact %}Your PDF was compressed to {{ compressed_size }} and padded to exactly {{ final_size }}.{% else %}Your PDF is {{ reduction_percent }}% smaller.{% endif %} Click the button below to download your file.</p>
 
         <div class="file-info">
             <p><strong>📄 File:</strong> {{ filename }}</p>
-            <p><strong>✨ Status:</strong> Ready to download</p>
+            <p><strong>📉 Size:</strong> {{ original_size }} → {{ compressed_size }}</p>
+            {% if exact %}<p><strong>📏 Padded to exactly:</strong> {{ final_size }}</p>{% endif %}
+            <p><strong>🖼️ Images:</strong> {% if jpeg_quality %}re-encoded at JPEG quality {{ jpeg_quality }}{% else %}unchanged (lossless compression was enough){% endif %}</p>
         </div>
 
         <a href="{{ url_for('download_file', file_id=file_id, name=filename) }}" class="download-btn">
@@ -242,7 +245,7 @@
         <div class="footer-content">
             <p>💻 Developed by <strong>Kylian</strong> | © 2025</p>
             <div class="footer-links">
-                <span>Powered by Flask &amp; PyPDF2</span>
+                <span>Powered by Flask &amp; pikepdf</span>
             </div>
         </div>
     </footer>
