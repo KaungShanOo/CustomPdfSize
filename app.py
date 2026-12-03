@@ -17,7 +17,10 @@ UPLOAD_FOLDER = os.path.join(BASE_FOLDER, 'uploads')
 OUTPUT_FOLDER = os.path.join(BASE_FOLDER, 'outputs')
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(OUTPUT_FOLDER, exist_ok=True)
-app.config['MAX_CONTENT_LENGTH'] = 100 * 1024 * 1024  # 100 MB limit
+# Upload cap. Lower it on small servers (e.g. MAX_UPLOAD_MB=50 on a 512 MB
+# instance), since the whole PDF is held in memory while it is compressed.
+MAX_UPLOAD_MB = int(os.environ.get('MAX_UPLOAD_MB', 100))
+app.config['MAX_CONTENT_LENGTH'] = MAX_UPLOAD_MB * 1024 * 1024
 
 OUTPUT_TTL_SECONDS = 60 * 60  # processed files are kept for 1 hour
 MIN_SIZE_MB = 0.05  # 50 KB; some upload forms have very small limits
@@ -123,7 +126,11 @@ def upload_file():
                                    jpeg_quality=result['jpeg_quality'],
                                    has_preview=has_preview)
         return 'Error: only PDF files are allowed.', 400
-    return render_template('upload.html')
+    return render_template('upload.html', max_upload_mb=MAX_UPLOAD_MB)
+
+@app.errorhandler(413)
+def file_too_large(error):
+    return f'Error: the file is larger than the {MAX_UPLOAD_MB} MB upload limit.', 413
 
 @app.route('/download/<file_id>')
 def download_file(file_id):
