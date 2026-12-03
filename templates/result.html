@@ -227,7 +227,7 @@
             <p><strong>✨ Status:</strong> Ready to download</p>
         </div>
 
-        <a href="{{ url_for('download_file', filename=filename) }}" class="download-btn">
+        <a href="{{ url_for('download_file', file_id=file_id, name=filename) }}" class="download-btn">
             ⬇️ Download Processed PDF
         </a>
 
@@ -242,7 +242,7 @@
         <div class="footer-content">
             <p>💻 Developed by <strong>Kylian</strong> | © 2025</p>
             <div class="footer-links">
-                <span>Powered by Flask & Ghostscript</span>
+                <span>Powered by Flask &amp; PyPDF2</span>
             </div>
         </div>
     </footer>
