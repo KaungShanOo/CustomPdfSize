@@ -148,3 +148,13 @@ def test_render_first_page_writes_png(write_pdf, photo_pdf_bytes, tmp_path):
     with Image.open(png) as image:
         assert image.format == 'PNG'
         assert image.width == PREVIEW_WIDTH
+
+
+def test_preview_skipped_when_page_images_are_too_large(write_pdf, photo_pdf_bytes, tmp_path, monkeypatch):
+    import preview
+
+    monkeypatch.setattr(preview, 'MAX_PAGE_IMAGE_PIXELS', 1_000_000)  # fixture page has 2.8 MP
+    png = tmp_path / 'page1.png'
+    with pytest.raises(preview.PreviewTooExpensive):
+        preview.render_first_page(write_pdf(photo_pdf_bytes), str(png))
+    assert not png.exists()

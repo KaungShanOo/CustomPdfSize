@@ -287,6 +287,8 @@
             </figure>
         </div>
         <p class="preview-hint">Page 1 preview. Click a page to view it full size and check the text is still readable.</p>
+        {% else %}
+        <p class="preview-hint">Preview not available for this file.</p>
         {% endif %}
 
         <a href="{{ url_for('download_file', file_id=file_id, name=filename) }}" class="download-btn">
