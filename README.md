@@ -1,131 +1,69 @@
 # CustomPdfSize
 
-A tool to compress and adjust PDF files to a specific size.
+[![Tests](https://github.com/KaungShanOo/CustomPdfSize/actions/workflows/tests.yml/badge.svg)](https://github.com/KaungShanOo/CustomPdfSize/actions/workflows/tests.yml)
 
-## Features
+A small web app that turns any PDF into a file of an **exact** size: upload a PDF, choose a target in MB, and download a valid PDF that is that many bytes, to the byte.
 
-- Compress PDF files using Ghostscript
-- Pad or trim PDFs to exact target size
-- Web UI for easy file upload and download
+<!-- Add a screenshot of the upload and result pages here, e.g.:
+![Screenshot](docs/screenshot.png) -->
 
-## Requirements
+## How it works
 
-- Python 3.x
-- Ghostscript (gs command)
+1. **Compress.** The PDF is rewritten with [PyPDF2](https://pypi.org/project/PyPDF2/): page content streams are compressed and metadata is removed.
+2. **Adjust to the exact size.**
+   - **Smaller than the target:** the file is padded with a PDF *comment* placed after the `%%EOF` marker. PDF readers ignore comments, so the document still opens normally.
+   - **Larger than the target:** only bytes after the final `%%EOF` can be removed without damaging the document. If that's enough, the file is trimmed and then padded to the exact size.
+   - **Can't fit:** if the real content is larger than the target, the app returns a clear error instead of producing a corrupt file.
 
-## Installation
+## Design decisions
 
-1. Create a virtual environment:
-   ```bash
-   python3 -m venv venv
-   ```
+- **Never corrupt the output.** Trimming is only done where it's provably safe; otherwise the user is told to choose a larger size.
+- **Safe with multiple users.** Every upload gets a random UUID, so two people uploading `report.pdf` at the same time never collide, and download URLs can't be guessed. The download route accepts only well-formed IDs and only serves the outputs folder.
+- **No leftover files.** Uploads are deleted right after processing, intermediate files are per-request temp files, and processed outputs expire after 1 hour.
+- **Validated input.** The target size must be a whole number from 1 to 100 MB, and uploads are capped at 100 MB.
+- **Pure Python.** An earlier version used Ghostscript, but installing a system binary on the hosting platform proved unreliable, so it was replaced with PyPDF2.
 
-2. Activate the virtual environment:
-   ```bash
-   source venv/bin/activate
-   ```
+## Tech stack
 
-3. Install dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
+Python 3.12 · Flask · PyPDF2 · pytest · GitHub Actions
 
-4. Ensure Ghostscript is installed:
-   - On macOS: `brew install ghostscript`
-   - On Ubuntu: `sudo apt-get install ghostscript`
-
-## Usage
-
-### Command Line
-
-Run the script directly (modify ComPdf.py for your input):
-
-```python
-python ComPdf.py
-```
-
-### Web UI
-
-1. Activate the virtual environment:
-   ```bash
-   source venv/bin/activate
-   ```
-
-2. Start the Flask app:
-   ```bash
-   python app.py
-   ```
-
-3. Open your browser to `http://127.0.0.1:5000/`
-
-4. Upload a PDF file and specify the target size in MB.
-
-5. Download the processed PDF.
-
-## Deployment Options
-
-### 🚂 Railway (Highly Recommended)
-
-Railway is the best platform for your PDF processing app because it handles large files, system dependencies, and Python apps seamlessly.
-
-#### Why Railway?
-- ✅ **No file size limits** - Handle 100MB+ PDFs easily
-- ✅ **System dependencies** - Ghostscript works out of the box
-- ✅ **Persistent storage** - Files don't disappear between requests
-- ✅ **Python native** - Excellent Flask support
-- ✅ **Free tier** - 512MB RAM, perfect for PDF processing
-- ✅ **Auto-scaling** - Handles traffic automatically
-
-#### Deployment Steps
-
-1. **Create Railway account** at [railway.app](https://railway.app)
-
-2. **Connect your GitHub repository**:
-   - Click "New Project" → "Deploy from GitHub repo"
-   - Connect your GitHub account
-   - Select this repository
-
-3. **Deploy**:
-   - Railway auto-detects Python and installs dependencies from `requirements.txt`
-   - Uses `python app.py` as the start command
-   - Your app will be live at `your-project-name.railway.app`
-
-#### Pricing
-- **Free**: 512MB RAM, 1GB disk, enough for most users
-- **Hobby**: $5/month for more resources
-- **Pro**: $10/month for production workloads
-
-### 🏗️ Other Good Alternatives
-
-#### Render
-- **Free tier**: 750MB RAM, good for testing
-- **Deployment**: Connect GitHub repo, select Python
-- **Pros**: Simple, reliable
-- **Cons**: Cold starts, RAM limits
-
-#### Heroku
-- **Pricing**: $7/month basic dyno
-- **Pros**: Mature, reliable platform
-- **Cons**: More expensive, complex scaling
-
-#### DigitalOcean App Platform
-- **Pricing**: Starts at $12/month
-- **Pros**: Good performance, easy scaling
-- **Cons**: More expensive than Railway
-
-### 🚫 Not Recommended for This App
-
-#### Vercel
-- **Issues**: 5MB file limit on free tier, Ghostscript not available, 30s timeout
-- **Only viable with Pro plan** ($20/month) and still has limitations
-
-## Local Development
-
-For local testing with large files:
+## Running locally
 
 ```bash
+python3 -m venv venv
 source venv/bin/activate
+pip install -r requirements.txt
 python app.py
 ```
 
-Visit `http://127.0.0.1:5000/` to test your app locally.
+Open http://127.0.0.1:3000/. Set the `PORT` environment variable to use a different port.
+
+The processing step can also be used without the web UI:
+
+```bash
+python -c "from ComPdf import process_pdf; process_pdf('input.pdf', 20, 'output.pdf')"
+```
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+The suite covers exact-size output, rejection of invalid sizes and non-PDF files, the "too large to fit" error, cleanup of uploads and expired outputs, and the download route's protection against guessed or path-traversal filenames. It runs on every push via GitHub Actions.
+
+## Project structure
+
+```
+app.py              Flask app: upload form, processing, downloads, cleanup
+ComPdf.py           process_pdf(): compression and exact-size adjustment
+templates/          Upload and result pages
+tests/              pytest suite
+Procfile            Start command for Procfile-based hosts (e.g. Railway)
+```
+
+## Limitations
+
+- PyPDF2 does not downsample images, so image-heavy or scanned PDFs shrink very little. Stronger compression would need a tool such as Ghostscript or `pikepdf`.
+- Processed files are stored on the server's temporary disk and are lost if the server restarts.
