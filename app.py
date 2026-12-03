@@ -1,11 +1,12 @@
 from flask import Flask, request, render_template, send_file, redirect, url_for, abort
+import math
 import os
 import re
 import tempfile
 import time
 import uuid
 from werkzeug.utils import secure_filename
-from ComPdf import process_pdf, PdfSizeError
+from ComPdf import process_pdf, PdfProcessingError
 
 app = Flask(__name__)
 # App-specific folders inside the system temp dir. Files here are temporary:
@@ -18,7 +19,7 @@ os.makedirs(OUTPUT_FOLDER, exist_ok=True)
 app.config['MAX_CONTENT_LENGTH'] = 100 * 1024 * 1024  # 100 MB limit
 
 OUTPUT_TTL_SECONDS = 60 * 60  # processed files are kept for 1 hour
-MIN_SIZE_MB = 1
+MIN_SIZE_MB = 0.05  # 50 KB; some upload forms have very small limits
 MAX_SIZE_MB = 100
 
 ALLOWED_EXTENSIONS = {'pdf'}
@@ -42,12 +43,17 @@ def cleanup_old_files():
 
 def parse_size_mb(raw):
     try:
-        size_mb = int(raw)
+        size_mb = float(raw)
     except (TypeError, ValueError):
         return None
-    if not MIN_SIZE_MB <= size_mb <= MAX_SIZE_MB:
+    if not math.isfinite(size_mb) or not MIN_SIZE_MB <= size_mb <= MAX_SIZE_MB:
         return None
     return size_mb
+
+def format_size(num_bytes):
+    if num_bytes < 1024 * 1024:
+        return f'{num_bytes / 1024:.0f} KB'
+    return f'{num_bytes / (1024 * 1024):.2f} MB'
 
 @app.route('/', methods=['GET', 'POST'])
 def upload_file():
@@ -65,7 +71,8 @@ def upload_file():
 
         size_mb = parse_size_mb(request.form.get('size_mb', 20))
         if size_mb is None:
-            return f'Error: target size must be a whole number between {MIN_SIZE_MB} and {MAX_SIZE_MB} MB.', 400
+            return f'Error: target size must be a number between {MIN_SIZE_MB} and {MAX_SIZE_MB} MB.', 400
+        exact = request.form.get('exact') == 'on'
 
         if file and allowed_file(file.filename):
             original_name = secure_filename(file.filename) or 'document.pdf'
@@ -75,8 +82,8 @@ def upload_file():
             file.save(input_path)
 
             try:
-                process_pdf(input_path, size_mb, output_path)
-            except PdfSizeError as e:
+                result = process_pdf(input_path, size_mb, output_path, exact=exact)
+            except PdfProcessingError as e:
                 return f'Error processing PDF: {e}', 400
             except Exception as e:
                 if os.path.exists(output_path):
@@ -85,9 +92,16 @@ def upload_file():
             finally:
                 os.remove(input_path)
 
+            reduction = 1 - result['compressed_size'] / result['original_size']
             return render_template('result.html',
                                    filename=f'processed_{original_name}',
-                                   file_id=file_id)
+                                   file_id=file_id,
+                                   original_size=format_size(result['original_size']),
+                                   compressed_size=format_size(result['compressed_size']),
+                                   final_size=format_size(result['final_size']),
+                                   reduction_percent=max(0, round(reduction * 100)),
+                                   exact=result['exact'],
+                                   jpeg_quality=result['jpeg_quality'])
         return 'Error: only PDF files are allowed.', 400
     return render_template('upload.html')
 
