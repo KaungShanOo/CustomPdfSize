@@ -1,52 +1,105 @@
-from flask import Flask, request, render_template, send_file, redirect, url_for
+from flask import Flask, request, render_template, send_file, redirect, url_for, abort
 import os
+import re
 import tempfile
+import time
+import uuid
 from werkzeug.utils import secure_filename
-from ComPdf import process_pdf
+from ComPdf import process_pdf, PdfSizeError
 
 app = Flask(__name__)
-app.config['UPLOAD_FOLDER'] = tempfile.gettempdir()
+# App-specific folders inside the system temp dir. Files here are temporary:
+# they are wiped on container restart and cleaned up after OUTPUT_TTL_SECONDS.
+BASE_FOLDER = os.path.join(tempfile.gettempdir(), 'custompdf')
+UPLOAD_FOLDER = os.path.join(BASE_FOLDER, 'uploads')
+OUTPUT_FOLDER = os.path.join(BASE_FOLDER, 'outputs')
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+os.makedirs(OUTPUT_FOLDER, exist_ok=True)
 app.config['MAX_CONTENT_LENGTH'] = 100 * 1024 * 1024  # 100 MB limit
 
+OUTPUT_TTL_SECONDS = 60 * 60  # processed files are kept for 1 hour
+MIN_SIZE_MB = 1
+MAX_SIZE_MB = 100
+
 ALLOWED_EXTENSIONS = {'pdf'}
+# Output files are stored as <32 hex uuid>.pdf; only names of that shape can be downloaded
+OUTPUT_ID_RE = re.compile(r'^[0-9a-f]{32}$')
 
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
+def cleanup_old_files():
+    """Delete processed outputs (and any stray uploads) older than the TTL."""
+    cutoff = time.time() - OUTPUT_TTL_SECONDS
+    for folder in (UPLOAD_FOLDER, OUTPUT_FOLDER):
+        for name in os.listdir(folder):
+            path = os.path.join(folder, name)
+            try:
+                if os.path.getmtime(path) < cutoff:
+                    os.remove(path)
+            except OSError:
+                pass
+
+def parse_size_mb(raw):
+    try:
+        size_mb = int(raw)
+    except (TypeError, ValueError):
+        return None
+    if not MIN_SIZE_MB <= size_mb <= MAX_SIZE_MB:
+        return None
+    return size_mb
+
 @app.route('/', methods=['GET', 'POST'])
 def upload_file():
     if request.method == 'POST':
+        cleanup_old_files()
+
         # Check if the post request has the file part
         if 'file' not in request.files:
             return redirect(request.url)
         file = request.files['file']
-        size_mb = int(request.form.get('size_mb', 20))
         # If user does not select file, browser also
         # submit an empty part without filename
         if file.filename == '':
             return redirect(request.url)
+
+        size_mb = parse_size_mb(request.form.get('size_mb', 20))
+        if size_mb is None:
+            return f'Error: target size must be a whole number between {MIN_SIZE_MB} and {MAX_SIZE_MB} MB.', 400
+
         if file and allowed_file(file.filename):
-            filename = secure_filename(file.filename)
-            input_path = os.path.join(app.config['UPLOAD_FOLDER'], filename)
+            original_name = secure_filename(file.filename) or 'document.pdf'
+            file_id = uuid.uuid4().hex
+            input_path = os.path.join(UPLOAD_FOLDER, f'{file_id}.pdf')
+            output_path = os.path.join(OUTPUT_FOLDER, f'{file_id}.pdf')
             file.save(input_path)
-            
-            output_filename = f'processed_{filename}'
-            output_path = os.path.join(app.config['UPLOAD_FOLDER'], output_filename)
-            
+
             try:
                 process_pdf(input_path, size_mb, output_path)
-                return render_template('result.html', filename=output_filename)
+            except PdfSizeError as e:
+                return f'Error processing PDF: {e}', 400
             except Exception as e:
-                return f'Error processing PDF: {str(e)}'
+                if os.path.exists(output_path):
+                    os.remove(output_path)
+                return f'Error processing PDF: {e}', 500
+            finally:
+                os.remove(input_path)
+
+            return render_template('result.html',
+                                   filename=f'processed_{original_name}',
+                                   file_id=file_id)
+        return 'Error: only PDF files are allowed.', 400
     return render_template('upload.html')
 
-@app.route('/download/<filename>')
-def download_file(filename):
-    path = os.path.join(app.config['UPLOAD_FOLDER'], filename)
-    if os.path.exists(path):
-        return send_file(path, as_attachment=True)
-    else:
-        return 'File not found', 404
+@app.route('/download/<file_id>')
+def download_file(file_id):
+    if not OUTPUT_ID_RE.match(file_id):
+        abort(404)
+    path = os.path.join(OUTPUT_FOLDER, f'{file_id}.pdf')
+    if not os.path.exists(path):
+        return 'File not found (processed files expire after 1 hour)', 404
+    download_name = secure_filename(request.args.get('name', '')) or 'processed.pdf'
+    return send_file(path, as_attachment=True, download_name=download_name)
 
 @app.route('/favicon.ico')
 @app.route('/favicon.svg')
