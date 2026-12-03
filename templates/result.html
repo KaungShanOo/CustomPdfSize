@@ -151,6 +151,47 @@
             color: #333;
         }
 
+        .preview {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 16px;
+            margin: -10px 0 8px;
+        }
+
+        .preview figure {
+            margin: 0;
+        }
+
+        .preview a {
+            display: block;
+            border: 1px solid #e0e0e0;
+            border-radius: 8px;
+            overflow: hidden;
+            background: #fafafa;
+            transition: box-shadow 0.2s;
+        }
+
+        .preview a:hover {
+            box-shadow: 0 4px 14px rgba(102, 126, 234, 0.35);
+        }
+
+        .preview img {
+            display: block;
+            width: 100%;
+        }
+
+        .preview figcaption {
+            margin-top: 6px;
+            font-size: 13px;
+            color: #555;
+        }
+
+        .preview-hint {
+            font-size: 12px;
+            color: #888;
+            margin-bottom: 25px;
+        }
+
         .divider {
             margin: 25px 0;
             color: #ccc;
@@ -230,6 +271,24 @@
             <p><strong>🖼️ Images:</strong> {% if jpeg_quality %}re-encoded at JPEG quality {{ jpeg_quality }}{% else %}unchanged (lossless compression was enough){% endif %}</p>
         </div>
 
+        {% if has_preview %}
+        <div class="preview">
+            <figure>
+                <a href="{{ url_for('preview_image', file_id=file_id, kind='original') }}" target="_blank" rel="noopener">
+                    <img src="{{ url_for('preview_image', file_id=file_id, kind='original') }}" alt="Page 1 of the original PDF">
+                </a>
+                <figcaption><strong>Before</strong> · {{ original_size }}</figcaption>
+            </figure>
+            <figure>
+                <a href="{{ url_for('preview_image', file_id=file_id, kind='compressed') }}" target="_blank" rel="noopener">
+                    <img src="{{ url_for('preview_image', file_id=file_id, kind='compressed') }}" alt="Page 1 of the compressed PDF">
+                </a>
+                <figcaption><strong>After</strong> · {{ final_size }}</figcaption>
+            </figure>
+        </div>
+        <p class="preview-hint">Page 1 preview. Click a page to view it full size and check the text is still readable.</p>
+        {% endif %}
+
         <a href="{{ url_for('download_file', file_id=file_id, name=filename) }}" class="download-btn">
             ⬇️ Download Processed PDF
         </a>
@@ -243,7 +302,7 @@
 
     <footer class="footer">
         <div class="footer-content">
-            <p>💻 Developed by <strong>Kylian</strong> | © 2025</p>
+            <p>💻 Developed by <strong>Kylian</strong> | © 2026</p>
             <div class="footer-links">
                 <span>Powered by Flask &amp; pikepdf</span>
             </div>

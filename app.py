@@ -7,6 +7,7 @@ import time
 import uuid
 from werkzeug.utils import secure_filename
 from ComPdf import process_pdf, PdfProcessingError
+from preview import render_first_page
 
 app = Flask(__name__)
 # App-specific folders inside the system temp dir. Files here are temporary:
@@ -25,6 +26,7 @@ MAX_SIZE_MB = 100
 ALLOWED_EXTENSIONS = {'pdf'}
 # Output files are stored as <32 hex uuid>.pdf; only names of that shape can be downloaded
 OUTPUT_ID_RE = re.compile(r'^[0-9a-f]{32}$')
+PREVIEW_KINDS = ('original', 'compressed')
 
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
@@ -49,6 +51,22 @@ def parse_size_mb(raw):
     if not math.isfinite(size_mb) or not MIN_SIZE_MB <= size_mb <= MAX_SIZE_MB:
         return None
     return size_mb
+
+def preview_path(file_id, kind):
+    return os.path.join(OUTPUT_FOLDER, f'{file_id}_{kind}.png')
+
+def make_previews(file_id, original_pdf, compressed_pdf):
+    """Render page 1 before and after. A preview is a nice-to-have, so failures are ignored."""
+    try:
+        render_first_page(original_pdf, preview_path(file_id, 'original'))
+        render_first_page(compressed_pdf, preview_path(file_id, 'compressed'))
+        return True
+    except Exception as e:
+        app.logger.warning('Preview rendering failed: %s', e)
+        for kind in PREVIEW_KINDS:
+            if os.path.exists(preview_path(file_id, kind)):
+                os.remove(preview_path(file_id, kind))
+        return False
 
 def format_size(num_bytes):
     if num_bytes < 1024 * 1024:
@@ -83,6 +101,7 @@ def upload_file():
 
             try:
                 result = process_pdf(input_path, size_mb, output_path, exact=exact)
+                has_preview = make_previews(file_id, input_path, output_path)
             except PdfProcessingError as e:
                 return f'Error processing PDF: {e}', 400
             except Exception as e:
@@ -101,7 +120,8 @@ def upload_file():
                                    final_size=format_size(result['final_size']),
                                    reduction_percent=max(0, round(reduction * 100)),
                                    exact=result['exact'],
-                                   jpeg_quality=result['jpeg_quality'])
+                                   jpeg_quality=result['jpeg_quality'],
+                                   has_preview=has_preview)
         return 'Error: only PDF files are allowed.', 400
     return render_template('upload.html')
 
@@ -114,6 +134,15 @@ def download_file(file_id):
         return 'File not found (processed files expire after 1 hour)', 404
     download_name = secure_filename(request.args.get('name', '')) or 'processed.pdf'
     return send_file(path, as_attachment=True, download_name=download_name)
+
+@app.route('/preview/<file_id>/<kind>.png')
+def preview_image(file_id, kind):
+    if not OUTPUT_ID_RE.match(file_id) or kind not in PREVIEW_KINDS:
+        abort(404)
+    path = preview_path(file_id, kind)
+    if not os.path.exists(path):
+        abort(404)
+    return send_file(path, mimetype='image/png')
 
 @app.route('/favicon.ico')
 @app.route('/favicon.svg')

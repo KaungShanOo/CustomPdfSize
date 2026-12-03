@@ -5,8 +5,8 @@
 Many websites (job portals, university and government forms, visa applications) reject PDFs above a strict size limit, often 1–2 MB or less. I built this app to get my PDFs under those limits without installing desktop software: upload a PDF, enter the site's limit, and download a version that fits.
 
 <p align="center">
-  <img src="docs/upload.png" alt="Upload page: choose a PDF and the maximum size in MB" width="49%">
-  <img src="docs/result.png" alt="Result page: size before and after, with a download button" width="49%">
+  <img src="docs/upload.png" alt="Upload page: choose a PDF, pick or type the maximum size, optional exact-size padding" width="49%">
+  <img src="docs/result.png" alt="Result page: size before and after, page 1 preview of both, and a download button" width="49%">
 </p>
 
 ## How it works
@@ -14,6 +14,8 @@ Many websites (job portals, university and government forms, visa applications) 
 1. **Lossless pass.** The PDF is rewritten with [pikepdf](https://pikepdf.readthedocs.io/) (built on qpdf): streams are recompressed, objects are packed into object streams, and unused resources are dropped. Data that viewers never display is stripped too: page thumbnails and editor-private data (`/PieceInfo`). Photoshop, for example, stores the full layered document there, which can make up most of the file. If this already fits the limit, no visible quality is lost.
 2. **Image pass, only if needed.** Most large PDFs are large because of images (scans, photos, slides). Embedded images are decoded with Pillow, downscaled, and re-encoded as JPEG across 8 levels, from mild (2400 px, quality 85) to strong (450 px, quality 25). A binary search finds the **mildest** level that fits, so images keep as much quality as the limit allows. An image is only replaced when the new version is actually smaller.
 3. **Optional exact size.** Some forms need a file of a specific size. With *Pad to exactly this size* checked, the result is padded with a PDF *comment* after the `%%EOF` marker. PDF readers ignore comments, so the document still opens normally.
+
+4. **Preview before downloading.** Page 1 of the original and the compressed file are rendered side by side with [pypdfium2](https://pypi.org/project/pypdfium2/), so you can check the text is still readable before uploading it anywhere. Click a page to see it full size.
 
 If a PDF can't fit (for example, a long text-only document whose size comes from fonts and text), the app says how small it could get and asks for a larger limit, rather than producing a broken file.
 
@@ -34,12 +36,13 @@ If a PDF can't fit (for example, a long text-only document whose size comes from
 - **Never corrupt the output.** If the target can't be reached, the user gets a clear error instead of a truncated file. Password-protected and unreadable PDFs are reported too.
 - **Safe with multiple users.** Every upload gets a random UUID, so two people uploading `report.pdf` at the same time never collide, and download URLs can't be guessed. The download route accepts only well-formed IDs and only serves the outputs folder.
 - **No leftover files.** Uploads are deleted right after processing, and processed outputs expire after 1 hour.
-- **Validated input.** The limit can be 0.05–100 MB (decimals allowed, for limits like 500 KB), and uploads are capped at 100 MB.
+- **Fits however a site counts megabytes.** Some sites mean 1,048,576 bytes by "1 MB" and others 1,000,000. The limit is treated as 1,000,000 bytes per MB, so the file passes either way. (Exact-size padding uses 1,048,576.)
+- **Quick presets and validated input.** Buttons for common limits (500 KB to 20 MB), or type any value from 0.05 to 100 MB. Uploads are capped at 100 MB.
 - **No system dependencies.** An earlier version used Ghostscript, but installing a system binary on the hosting platform proved unreliable. pikepdf and Pillow install from pip wheels, so the app deploys anywhere Python runs.
 
 ## Tech stack
 
-Python 3.12 · Flask · pikepdf · Pillow · pytest · GitHub Actions
+Python 3.12 · Flask · pikepdf · Pillow · pypdfium2 · pytest · GitHub Actions
 
 ## Running locally
 
@@ -70,8 +73,9 @@ The suite builds PDFs in memory (text-only, scan-like images, and incompressible
 ## Project structure
 
 ```
-app.py              Flask app: upload form, processing, downloads, cleanup
+app.py              Flask app: upload form, processing, previews, downloads, cleanup
 ComPdf.py           process_pdf(): lossless + image compression, optional exact-size padding
+preview.py          Renders page 1 of a PDF to PNG for the before/after preview
 templates/          Upload and result pages
 tests/              pytest suite
 Procfile            Start command for Procfile-based hosts (e.g. Railway)

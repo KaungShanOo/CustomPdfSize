@@ -18,6 +18,9 @@ from pikepdf import Name, PdfImage
 from PIL import Image
 
 MB = 1024 * 1024
+# Websites disagree on what "1 MB" means (1,048,576 or 1,000,000 bytes).
+# When fitting under a limit, use the smaller one so the file passes either way.
+LIMIT_MB = 1000 * 1000
 
 # (max image side in pixels, JPEG quality), from mildest to strongest
 LEVELS = [
@@ -157,14 +160,16 @@ def _fmt(size):
 def process_pdf(input_pdf, size_mb, output_pdf, exact=False):
     """Shrink input_pdf to at most size_mb and write it to output_pdf.
 
-    With exact=True the result is padded to exactly size_mb.
+    The limit counts 1 MB as 1,000,000 bytes, so the result fits under
+    size_mb however a website counts megabytes. With exact=True the result is
+    padded to exactly size_mb with 1 MB = 1,048,576 bytes.
     Returns a dict describing the result (sizes in bytes).
     Raises PdfReadError or PdfSizeError (both PdfProcessingError) on failure.
     """
     if not isinstance(size_mb, (int, float)) or not math.isfinite(size_mb) or size_mb <= 0:
         raise PdfSizeError('Target size must be greater than 0 MB.')
 
-    target_bytes = int(size_mb * MB)
+    target_bytes = int(size_mb * (MB if exact else LIMIT_MB))
     with open(input_pdf, 'rb') as f:
         original = f.read()
 
@@ -186,7 +191,7 @@ def process_pdf(input_pdf, size_mb, output_pdf, exact=False):
     if len(best) > target_bytes and not has_images:
         raise PdfSizeError(
             f'This PDF could only be reduced to {_fmt(len(best))}, which is still larger than the '
-            f'{_fmt(target_bytes)} target. It has no large images to shrink (its size comes from '
+            f'{size_mb:g} MB target. It has no large images to shrink (its size comes from '
             f'text, fonts or vector graphics). Choose a larger target size.'
         )
 
@@ -207,7 +212,7 @@ def process_pdf(input_pdf, size_mb, output_pdf, exact=False):
         if level_used is None:
             raise PdfSizeError(
                 f'This PDF could only be reduced to {_fmt(len(smallest))}, which is still larger '
-                f'than the {_fmt(target_bytes)} target. Choose a larger target size.'
+                f'than the {size_mb:g} MB target. Choose a larger target size.'
             )
 
     compressed_size = len(best)

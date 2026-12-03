@@ -1,3 +1,4 @@
 Flask==2.3.3
 pikepdf==10.18.3
 Pillow==13.0.0
+pypdfium2==5.15.2

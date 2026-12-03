@@ -71,9 +71,9 @@ def test_files_are_stored_under_random_ids(client, text_pdf_bytes):
     upload(client, text_pdf_bytes, name='same.pdf')
     upload(client, text_pdf_bytes, name='same.pdf')
 
-    outputs = os.listdir(app_module.OUTPUT_FOLDER)
-    assert len(outputs) == 2
-    assert all(re.fullmatch(r'[0-9a-f]{32}\.pdf', name) for name in outputs)
+    pdfs = [name for name in os.listdir(app_module.OUTPUT_FOLDER) if name.endswith('.pdf')]
+    assert len(pdfs) == 2
+    assert all(re.fullmatch(r'[0-9a-f]{32}\.pdf', name) for name in pdfs)
 
 
 @pytest.mark.parametrize('size_mb', ['abc', '', '0', '-5', '101', '0.01', 'nan', 'inf'])
@@ -116,3 +116,40 @@ def test_old_outputs_are_cleaned_up(client, text_pdf_bytes):
 
     upload(client, text_pdf_bytes)
     assert not os.path.exists(stale)
+
+
+def preview_links(response):
+    html = response.get_data(as_text=True)
+    return re.findall(r'<img src="(/preview/[0-9a-f]{32}/(?:original|compressed)\.png)"', html)
+
+
+def test_result_page_shows_before_and_after_previews(client, photo_pdf_bytes):
+    response = upload(client, photo_pdf_bytes, size_mb='1')
+    links = preview_links(response)
+    assert len(links) == 2
+
+    for link in links:
+        image = client.get(link)
+        assert image.status_code == 200
+        assert image.mimetype == 'image/png'
+        assert image.data.startswith(b'\x89PNG')
+
+
+def test_processing_still_succeeds_if_preview_fails(client, text_pdf_bytes, monkeypatch):
+    def broken_render(*args, **kwargs):
+        raise RuntimeError('renderer unavailable')
+    monkeypatch.setattr(app_module, 'render_first_page', broken_render)
+
+    response = upload(client, text_pdf_bytes)
+    assert response.status_code == 200
+    assert preview_links(response) == []
+    assert not any(name.endswith('.png') for name in os.listdir(app_module.OUTPUT_FOLDER))
+
+
+@pytest.mark.parametrize('path', [
+    '/preview/' + 'a' * 32 + '/original.png',      # nonexistent id
+    '/preview/' + 'a' * 32 + '/secret.png',        # unknown kind
+    '/preview/..%2F..%2Fetc/original.png',          # traversal attempt
+])
+def test_preview_route_only_serves_existing_previews(client, path):
+    assert client.get(path).status_code == 404

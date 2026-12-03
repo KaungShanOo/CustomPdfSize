@@ -129,3 +129,22 @@ def test_images_still_shrunk_after_private_data_is_stripped(write_pdf, photo_pdf
 
     assert os.path.getsize(out) <= 0.5 * MB
     assert result['images_recompressed'] is True
+
+
+def test_limit_counts_a_megabyte_as_one_million_bytes(write_pdf, photo_pdf_bytes, tmp_path):
+    # Some websites count 1 MB as 1,000,000 bytes, so the result must fit that too
+    result = process_pdf(write_pdf(photo_pdf_bytes), 1, str(tmp_path / 'out.pdf'))
+    assert result['final_size'] <= 1_000_000
+    assert result['target_size'] == 1_000_000
+
+
+def test_render_first_page_writes_png(write_pdf, photo_pdf_bytes, tmp_path):
+    from PIL import Image
+    from preview import PREVIEW_WIDTH, render_first_page
+
+    png = tmp_path / 'page1.png'
+    render_first_page(write_pdf(photo_pdf_bytes), str(png))
+
+    with Image.open(png) as image:
+        assert image.format == 'PNG'
+        assert image.width == PREVIEW_WIDTH
