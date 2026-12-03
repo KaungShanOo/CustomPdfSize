@@ -5,10 +5,12 @@ services:
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
-    # One worker, one thread: a large PDF can use ~300 MB while it is being
-    # compressed, so handling two at once could exceed the free plan's 512 MB.
-    # Big PDFs can take 10+ seconds, hence the longer timeout.
-    startCommand: gunicorn app:app --workers 1 --threads 1 --timeout 120 --bind 0.0.0.0:$PORT
+    # One worker with 4 threads: while a PDF is being compressed (which can
+    # take 30+ seconds on the free plan's CPU), the other threads still answer
+    # Render's health checks, downloads and previews. app.py only lets one
+    # compression run at a time, since a large PDF can use ~300 MB and the free
+    # plan has 512 MB.
+    startCommand: gunicorn app:app --workers 1 --threads 4 --timeout 120 --bind 0.0.0.0:$PORT
     healthCheckPath: /
     autoDeploy: true
     envVars:

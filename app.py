@@ -3,6 +3,7 @@ import math
 import os
 import re
 import tempfile
+import threading
 import time
 import uuid
 from werkzeug.utils import secure_filename
@@ -21,6 +22,11 @@ os.makedirs(OUTPUT_FOLDER, exist_ok=True)
 # instance), since the whole PDF is held in memory while it is compressed.
 MAX_UPLOAD_MB = int(os.environ.get('MAX_UPLOAD_MB', 100))
 app.config['MAX_CONTENT_LENGTH'] = MAX_UPLOAD_MB * 1024 * 1024
+
+# The server runs several threads so it can answer health checks, downloads
+# and previews while a PDF is being compressed, but only one compression runs
+# at a time to keep memory within a small instance's limit.
+PROCESSING_LOCK = threading.Lock()
 
 OUTPUT_TTL_SECONDS = 60 * 60  # processed files are kept for 1 hour
 MIN_SIZE_MB = 0.05  # 50 KB; some upload forms have very small limits
@@ -103,8 +109,9 @@ def upload_file():
             file.save(input_path)
 
             try:
-                result = process_pdf(input_path, size_mb, output_path, exact=exact)
-                has_preview = make_previews(file_id, input_path, output_path)
+                with PROCESSING_LOCK:
+                    result = process_pdf(input_path, size_mb, output_path, exact=exact)
+                    has_preview = make_previews(file_id, input_path, output_path)
             except PdfProcessingError as e:
                 return f'Error processing PDF: {e}', 400
             except Exception as e:
@@ -121,7 +128,7 @@ def upload_file():
                                    original_size=format_size(result['original_size']),
                                    compressed_size=format_size(result['compressed_size']),
                                    final_size=format_size(result['final_size']),
-                                   reduction_percent=max(0, round(reduction * 100)),
+                                   reduction_percent=max(0, math.floor(reduction * 100)),  # floor: never show 100%
                                    exact=result['exact'],
                                    jpeg_quality=result['jpeg_quality'],
                                    has_preview=has_preview)
